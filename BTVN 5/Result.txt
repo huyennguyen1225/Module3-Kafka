@@ -1,0 +1,97 @@
+--- Ảnh/log docker compose ps và query SELECT version().---
+
+NAME             IMAGE                                            COMMAND                  SERVICE          CREATED         STATUS                   PORTS
+clickhouse       clickhouse/clickhouse-server:24.3-alpine         "/entrypoint.sh"         clickhouse       2 minutes ago   Up 2 minutes (healthy)   127.0.0.1:8123->8123/tcp, 127.0.0.1:9000->9000/tcp
+de-analytics     bk-fintech-realtime-platform-starter-analytics   "python -m src.analy…"   analytics        2 minutes ago   Up 2 minutes             127.0.0.1:9108->9108/tcp
+de-archiver      bk-fintech-realtime-platform-starter-archiver    "python -m src.archi…"   archiver         2 minutes ago   Up 2 minutes             127.0.0.1:9109->9109/tcp
+de-dashboard     bk-fintech-realtime-platform-starter-dashboard   "streamlit run src/d…"   dashboard        2 minutes ago   Up 2 minutes             127.0.0.1:8501->8501/tcp
+kafka            apache/kafka:4.4.0                               "/__cacert_entrypoin…"   kafka            2 minutes ago   Up 2 minutes (healthy)   0.0.0.0:9092->9092/tcp, [::]:9092->9092/tcp
+object-storage   chrislusf/seaweedfs:3.79                         "/entrypoint.sh serv…"   object-storage   2 minutes ago   Up 2 minutes (healthy)   127.0.0.1:8333->8333/tcp
+
+24.3.18.7
+
+Buckets found: ['ecommerce-raw']
+
+--- OBJECTS IN BUCKET 'ecommerce-raw' (Prefix: raw/topic=lab6-order-events/) ---
++----------------------------------------------------------------------------------------+----------------+---------------------------+
+| Key                                                                                    |   Size (Bytes) | Last Modified             |
+|----------------------------------------------------------------------------------------+----------------+---------------------------|
+| raw/topic=lab6-order-events/dt=2026-11-02/partition=1/offset=00000000000000000000.json |            301 | 2026-12-06 15:27:57+00:00 |
+| raw/topic=lab6-order-events/dt=2026-11-02/partition=1/offset=00000000000000000001.json |            301 | 2026-12-06 15:27:57+00:00 |
+| raw/topic=lab6-order-events/dt=2026-11-02/partition=1/offset=00000000000000000002.json |            301 | 2026-12-06 15:27:57+00:00 |
++----------------------------------------------------------------------------------------+----------------+---------------------------+
+Total shown: 3
+
+--- OBJECTS IN BUCKET 'ecommerce-raw' (Prefix: raw/topic=lab6-activity-events/) ---
++-------------------------------------------------------------------------------------------+----------------+---------------------------+
+| Key                                                                                       |   Size (Bytes) | Last Modified             |
+|-------------------------------------------------------------------------------------------+----------------+---------------------------|
+| raw/topic=lab6-activity-events/dt=2026-11-02/partition=0/offset=00000000000000000000.json |            235 | 2026-12-06 15:27:58+00:00 |
+| raw/topic=lab6-activity-events/dt=2026-11-02/partition=0/offset=00000000000000000001.json |            235 | 2026-12-06 15:27:58+00:00 |
+| raw/topic=lab6-activity-events/dt=2026-11-02/partition=0/offset=00000000000000000002.json |            235 | 2026-12-06 15:27:58+00:00 |
++-------------------------------------------------------------------------------------------+----------------+---------------------------+
+Total shown: 3
+
+--- S3 OBJECT: raw/topic=lab6-order-events/dt=2026-11-02/partition=1/offset=00000000000000000002.json ---
+Metadata: {
+  "event-id": "O1",
+  "kafka-key": "ORD-1001",
+  "kafka-offset": "2",
+  "kafka-partition": "1",
+  "kafka-topic": "lab6-order-events"
+}
+Payload:
+{
+  "event_id": "O1",
+  "event_type": "OrderCreated",
+  "event_version": 1,
+  "event_time": "2026-11-02T10:00:05Z",
+  "source": "order-simulator",
+  "order_id": "ORD-1001",
+  "customer_id": "CUS-001",
+  "items": [
+    {
+      "product_id": "P-101",
+      "quantity": 2,
+      "unit_price": 150000
+    }
+  ],
+  "total_amount": 300000,
+  "currency": "VND"
+}
+
+--- S3 OBJECT: raw/topic=lab6-activity-events/dt=2026-11-02/partition=0/offset=00000000000000000002.json ---
+Metadata: {
+  "event-id": "V2",
+  "kafka-key": "CUS-002",
+  "kafka-offset": "2",
+  "kafka-partition": "0",
+  "kafka-topic": "lab6-activity-events"
+}
+Payload:
+{
+  "event_id": "V2",
+  "event_type": "ProductViewed",
+  "event_version": 1,
+  "event_time": "2026-11-02T10:00:20Z",
+  "source": "activity-simulator",
+  "customer_id": "CUS-002",
+  "session_id": "S-2",
+  "product_id": "P-102",
+  "device_type": "desktop"
+}
+
+(.venv) PS D:\bk-fintech-realtime-platform-starter> docker compose exec clickhouse clickhouse-client --query "SELECT count(), sum(total_amount) FROM analytics.orders FINAL"
+3       549000
+
+(.venv) PS D:\bk-fintech-realtime-platform-starter> docker compose exec clickhouse clickhouse-client --query "SELECT count() FROM analytics.product_views FINAL"
+4
+
+(.venv) PS D:\bk-fintech-realtime-platform-starter> docker compose --profile storage run --rm warehouse-loader python -m src.warehouse.load_events --prefix raw/
+[+] run 3/3
+ ✔ Container object-storage                                                         Running                                        0.0s
+ ✔ Container clickhouse                                                             Running                                        0.0s
+ ✔ Container bk-fintech-realtime-platform-starter-warehouse-loader-run-f468d6c5a2fb Created                                        0.2s
+2026-12-15 01:34:55,452 [INFO] Found 91 objects in S3 with prefix 'raw/'
+2026-12-15 01:34:56,093 [INFO] Inserted 39 rows into analytics.orders
+2026-12-15 01:34:56,098 [INFO] Inserted 52 rows into analytics.product_views
