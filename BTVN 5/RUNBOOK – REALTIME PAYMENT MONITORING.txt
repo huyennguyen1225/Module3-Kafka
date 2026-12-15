@@ -1,0 +1,133 @@
+# RUNBOOK – REALTIME PAYMENT MONITORING
+**Monitoring & Incident Troubleshooting**
+
+## 1. Mục tiêu
+
+Runbook hướng dẫn kiểm tra trạng thái hoạt động của Realtime Data Pipeline thông qua Prometheus, giúp phát hiện và phân biệt các vấn đề về service availability, Kafka backlog và data freshness.
+
+## 2. Ba chỉ số monitoring quan trọng
+
+### A. UP – Service Availability
+
+**Câu hỏi:** Service có đang hoạt động và Prometheus có scrape được metrics không?
+
+PromQL:
+```promql
+up{job="analytics"}
+up{job="kafka-lag"}
+```
+
+Ý nghĩa:
+- `1`: Prometheus scrape target thành công.
+- `0`: Prometheus không scrape được target.
+
+Lưu ý: UP = 1 không đảm bảo ứng dụng xử lý dữ liệu đúng. Nó chỉ xác nhận endpoint metrics có thể truy cập và scrape thành công.
+
+### B. LAG – Consumer Backlog
+
+**Câu hỏi:** Kafka Consumer có đang bị tồn đọng dữ liệu không?
+
+PromQL:
+```promql
+sum(bk_kafka_consumer_lag_records{
+  group="realtime-analytics-v1"
+})
+```
+
+Ý nghĩa:
+- `0`: Không có record tồn đọng theo metric được theo dõi.
+- `> 0`: Consumer còn record chưa xử lý.
+- LAG tăng liên tục: Consumer có thể xử lý chậm hơn tốc độ producer gửi dữ liệu.
+
+Lưu ý: LAG = 0 không chứng minh toàn bộ events đã được xử lý thành công.
+
+### C. FRESHNESS – Data Freshness
+
+**Câu hỏi:** Đã bao lâu kể từ lần xử lý thành công gần nhất?
+
+PromQL:
+```promql
+time() - max(
+  bk_pipeline_last_success_unixtime{
+    service="analytics"
+  }
+)
+```
+
+Ý nghĩa:
+- Giá trị thấp: Có lần xử lý thành công gần đây.
+- Giá trị tăng liên tục: Không ghi nhận lần xử lý thành công mới.
+- Giá trị cao bất thường: Có thể pipeline bị gián đoạn hoặc không nhận dữ liệu mới.
+
+Đơn vị: Giây.
+
+Lưu ý: Freshness cần được đánh giá dựa trên lịch gửi dữ liệu dự kiến. Nếu không có dữ liệu đầu vào thì freshness tăng không nhất thiết là lỗi.
+
+## 3. Phân biệt UP – LAG – FRESHNESS
+
+| Metric | Kiểm tra điều gì? | Phát hiện vấn đề |
+|---|---|---|
+| UP | Service có scrape được không? | Service/exporter unavailable |
+| LAG | Có dữ liệu tồn đọng không? | Consumer xử lý chậm |
+| FRESHNESS | Dữ liệu có được cập nhật gần đây không? | Pipeline không có xử lý thành công mới |
+
+**Ví dụ tình huống:**
+
+- UP = 1, LAG = 0, Freshness tăng: Service vẫn hoạt động nhưng không có lần xử lý thành công mới. Cần kiểm tra producer và luồng dữ liệu.
+- UP = 1, LAG tăng: Service vẫn hoạt động nhưng consumer có thể đang bị backlog.
+- UP = 0: Prometheus không scrape được target. Cần kiểm tra container, network và metrics endpoint.
+- UP = 1, LAG = 0, Freshness thấp: Các chỉ số đang cho thấy trạng thái tốt, nhưng vẫn cần kiểm tra processing counters và lỗi nghiệp vụ.
+
+## 4. Incident Troubleshooting Procedure
+
+**Bước 1 – Kiểm tra service**
+```bash
+docker compose ps
+```
+
+**Bước 2 – Kiểm tra Prometheus targets**
+```promql
+up{job="analytics"}
+up{job="kafka-lag"}
+```
+
+**Bước 3 – Kiểm tra Kafka consumer lag**
+```promql
+sum(bk_kafka_consumer_lag_records{
+  group="realtime-analytics-v1"
+})
+```
+
+**Bước 4 – Kiểm tra data freshness**
+```promql
+time() - max(
+  bk_pipeline_last_success_unixtime{
+    service="analytics"
+  }
+)
+```
+
+**Bước 5 – Kiểm tra processing metrics**
+```promql
+sum(rate(
+  bk_pipeline_events_total{
+    service="analytics",
+    result="accepted"
+  }[1m]
+))
+```
+
+**Bước 6 – Kiểm tra Analytics logs**
+```bash
+docker compose logs --tail=100 analytics
+```
+
+## 5. Nguyên tắc xử lý incident
+
+1. Xác định service availability trước.
+2. Kiểm tra consumer lag để phát hiện backlog.
+3. Kiểm tra freshness để xác định dữ liệu có được cập nhật không.
+4. Kiểm tra accepted/rejected events và application logs để tìm nguyên nhân.
+5. Không restart service hoặc replay dữ liệu trước khi xác định nguyên nhân và đánh giá ảnh hưởng.
+
+**Kết luận:** UP cho biết khả năng scrape service, LAG cho biết lượng dữ liệu tồn đọng, còn FRESHNESS cho biết thời gian kể từ lần xử lý thành công gần nhất. Cần kết hợp cả ba để đánh giá tình trạng Realtime Data Pipeline.

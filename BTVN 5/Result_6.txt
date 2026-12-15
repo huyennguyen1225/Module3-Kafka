@@ -1,0 +1,9 @@
+--- VERIFICATION RESULT FOR RUN: m6b3-incident ---
+Database: /data/realtime_analytics.db
+Expected distinct events: 100
+Actual distinct events:   100
+STATUS: PASSED (Exact match! Pipeline successfully caught up without loss or logic duplicates)
+
+(.venv) PS D:\bk-fintech-realtime-platform-starter> docker compose --profile monitoring exec prometheus promtool check rules /etc/prometheus/alert_rules.yml
+Checking /etc/prometheus/alert_rules.yml
+  SUCCESS: 2 rules found
